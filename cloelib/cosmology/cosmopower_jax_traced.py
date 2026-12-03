@@ -562,3 +562,19 @@ class TracedNonLinearPerturbations:
         log_t = self.log_t if self._table.feedback else LINEAR_LOG_T_AGN
         row = _Table.row(self._cosmo, log_t, self._table.mnu)
         return network(self._table.sigma, row[None, :])[0, 0]
+
+    def in_box(self):
+        """True when the cosmology lies inside the emulator's training box."""
+        values = {
+            "ombh2": self._cosmo["ombh2"],
+            "omch2": self._cosmo["omch2"],
+            "H0": self._cosmo["H0"],
+            "ns": self._cosmo["ns"],
+            "lnAs": self._cosmo["lnAs"],
+            "mnu": self._table.mnu,
+            "logT_AGN": self.log_t,
+        }
+        ok = jnp.array(True)
+        for name, (lo, hi) in EMULATOR_BOUNDS.items():
+            ok = ok & (values[name] >= lo) & (values[name] <= hi)
+        return ok
