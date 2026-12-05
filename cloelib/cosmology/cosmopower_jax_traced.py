@@ -327,10 +327,13 @@ def _limber_maps(z_table, z_limber):
 
 class TracedNonLinearPerturbations:
     """Nonlinear P(k, z) from CosmoPower-JAX on a uniform-ln-k table, traceable (see the module
-    docstring).
+    docstring). The growth factor is held at its value at the table's top redshift above it, so
+    the table should reach the top of the Limber grid; inside ``jax.jit`` the emulator runs
+    unclamped outside its training box (:meth:`in_box` says when).
 
     Args:
-        background: a flat LCDM background with one massive neutrino species at most.
+        background: a flat LCDM background with at most one massive neutrino species, scalar
+            ``mnu`` and ``Omega_nu0`` (:class:`TracedBackground`).
         linearperturbations: unused (kept for the interface).
         redshifts: the table's redshifts (concrete).
         log10TAGN: log10 T_AGN/K of the feedback model (default 7.8).
@@ -402,10 +405,11 @@ class TracedNonLinearPerturbations:
     def growth_factor(self, zs, ks=None):
         """D(z), scale independent: the emulator class's sqrt[P(z, k_1)/P(0, k_1)] at its second
         mode k_1."""
-        return self._emulator.growth_factor(np.asarray(zs, float), self._emulator.k_emu[1:2])[:, 0]
+        d = self._emulator.growth_factor(zs, self._emulator.k_emu[1:2])[:, 0]
+        return d.reshape(jnp.shape(zs))
 
     def sigma8_0(self):
-        """sigma8 of the ``lcdm-1mass-s8-fs8`` network at z = 0."""
+        """sigma8 at z = 0 from the emulator class's sigma8/fsigma8 network."""
         return self._sigma8
 
     def in_box(self):
@@ -413,8 +417,9 @@ class TracedNonLinearPerturbations:
         bg = self.background
         h = bg.h
         values = {"ombh2": bg.Omega_b0 * h ** 2, "omch2": bg.Omega_cdm0 * h ** 2, "H0": bg.H0,
-                  "ns": bg.ns, "lnAs": jnp.log(1e10 * bg.As), "mnu": bg.mnu,
-                  "logT_AGN": self.log_t}
+                  "ns": bg.ns, "lnAs": jnp.log(1e10 * bg.As), "logT_AGN": self.log_t}
+        if bg.N_mnu:
+            values["mnu"] = jnp.sum(jnp.asarray(bg.mnu))
         ok = jnp.array(True)
         for name, value in values.items():
             lo, hi = CP_EMULATOR_BOUNDS[name]
