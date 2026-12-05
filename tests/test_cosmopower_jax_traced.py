@@ -123,14 +123,17 @@ def test_traced_perturbations_feedback_matches_cloelib_and_traces():
     )
 
     assert bool(pert_tr.in_box())
-    out_of_box = TracedNonLinearPerturbations(
-        TracedBackground(**{**REF_COSMO, "H0": 150.0}),
-        None,
-        Z_PK,
-        log10TAGN=7.8,
-        nonlinear_model="mead2020_feedback",
-    )
-    assert not bool(out_of_box.in_box())
+
+    # Out of the training box: refused when concrete (cloelib's check), flagged when traced.
+    def in_box(h0):
+        bg = TracedBackground(**{**REF_COSMO, "H0": h0})
+        return TracedNonLinearPerturbations(
+            bg, None, Z_PK, log10TAGN=7.8, nonlinear_model="mead2020_feedback"
+        ).in_box()
+
+    with pytest.raises(ValueError):
+        in_box(150.0)
+    assert not bool(jax.jit(in_box)(150.0))
 
     k_cmp = pert_tr.k[pert_tr.k < 10.0]
     pk_tr = np.asarray(pert_tr.matter_power_spectrum(pert_tr.z, pert_tr.k))[:, pert_tr.k < 10.0]
