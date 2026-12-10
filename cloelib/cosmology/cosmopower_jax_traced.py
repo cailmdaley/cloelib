@@ -21,7 +21,8 @@ redshifts by ``k`` = ``N_K`` wavenumbers uniform in ln k on ``K_RANGE``:
 
 - ``nonlinear_model="mead2020_feedback"``: ``CosmoPowerJAXLCDMPerturbations.NonLinear``
   (HMcode-2020 + feedback) read on the table: its network up to z = 5, its logk2 and
-  power-law extensions beyond, linear in k and z between its nodes;
+  power-law extensions beyond, linear in k and z between its nodes. The networks are
+  evaluated in float32, their weights' precision;
 - ``nonlinear_model="mead2020"`` (dark matter only): the same at log T_AGN = 7.8 less
   HMcode-2020's feedback response ln S(k, z) (:mod:`cloelib.cosmology.hmcode2020_feedback_jax`,
   from ``CosmoPowerJAXLCDMPerturbations.Linear``'s total and cold spectra at z = 0), plus
@@ -40,6 +41,7 @@ linearly in ln k with the edge slope. It replaces the 2-D Akima search of ``Pkl_
 which is most of a Limber evaluation's cost.
 """
 
+import copy
 from functools import lru_cache
 
 import numpy as np
@@ -215,15 +217,46 @@ class TracedLinearPerturbations:
 # --------------------------------------------------------------------------- #
 # P(k)
 # --------------------------------------------------------------------------- #
+def _single(background):
+    """``background`` with the emulator's inputs in float32, the precision of the networks'
+    weights: a forward pass on float64 inputs runs in float64 and takes about twice as long."""
+    single = copy.copy(background)
+    for name in ("H0", "h", "Omega_b0", "Omega_cdm0", "As", "ns", "mnu"):
+        setattr(single, name, jnp.asarray(getattr(background, name), jnp.float32))
+    return single
+
+
 def _emulator(background, redshifts, log_t):
-    """cloelib's CosmoPower-JAX HMcode-2020 + feedback P(k) on ``redshifts``."""
-    return CosmoPowerJAXLCDMPerturbations.NonLinear(background, None, redshifts, log_t)
+    """cloelib's CosmoPower-JAX HMcode-2020 + feedback P(k) on ``redshifts``, its networks
+    evaluated in float32."""
+    return CosmoPowerJAXLCDMPerturbations.NonLinear(
+        _single(background), None, np.asarray(redshifts, np.float32),
+        jnp.asarray(log_t, jnp.float32))
 
 
 def _linear(background):
     """cloelib's CosmoPower-JAX linear P(k) (total and cold), read at z = 0 (built on two
-    redshifts: the class needs at least two)."""
-    return CosmoPowerJAXLCDMPerturbations.Linear(background, np.array([0.0, 1.0]))
+    redshifts: the class needs at least two), its networks evaluated in float32."""
+    return CosmoPowerJAXLCDMPerturbations.Linear(_single(background),
+                                                 np.array([0.0, 1.0], np.float32))
+
+
+def _linear_weights(nodes, x):
+    """(i, t) with f(x) = (1 - t) f[i] + t f[i + 1], linear between ``nodes`` and held at
+    their ends."""
+    nodes = np.asarray(nodes, float)
+    i = np.clip(np.searchsorted(nodes, x, side="right") - 1, 0, len(nodes) - 2)
+    return i, np.clip((x - nodes[i]) / (nodes[i + 1] - nodes[i]), 0.0, 1.0)
+
+
+def sigma8(background, log10TAGN=None, nonlinear_model="mead2020_feedback"):
+    """sigma8 at z = 0 of :class:`TracedNonLinearPerturbations` at ``background``, without
+    its P(k) table: the emulator class's sigma8/fsigma8 network alone, on two redshifts
+    (under mead2020 the linear sector's, at log T_AGN = 7.6)."""
+    if nonlinear_model == "mead2020":
+        return _linear(background).sigma8_0()
+    log_t = MEAD2020_LOG_T_AGN if log10TAGN is None else log10TAGN
+    return _emulator(background, np.array([0.0, 1.0]), log_t).sigma8_0()
 
 
 class _Table:
@@ -300,9 +333,16 @@ class _Table:
         return ln_s @ self.response_k.T
 
     def lnp_table(self, background, emulator, linear=None):
-        """ln P on (z, k): the emulator on the table, less the feedback response under mead2020
-        (``linear``: the linear sector at z = 0), plus the CAMB correction."""
-        lnp = jnp.log(emulator.matter_power_spectrum(self.z, self.k))
+        """ln P on (z, k): the emulator's P on its own (z, k) nodes read on the table, linear
+        in k and z between them as its ``matter_power_spectrum`` is, by constant weights; less the feedback response under mead2020 (``linear``: the linear sector at
+        z = 0), plus the CAMB correction."""
+        p = jnp.asarray(emulator.Pk, float)
+        i, t = _linear_weights(emulator.k, self.k)
+        p = (1.0 - t) * p[:, i] + t * p[:, i + 1]
+        if p.shape[0] != len(self.z) or not np.allclose(emulator.z, self.z, rtol=1e-6, atol=0):
+            i, t = _linear_weights(emulator.z, self.z)
+            p = (1.0 - t)[:, None] * p[i] + t[:, None] * p[i + 1]
+        lnp = jnp.log(p)
         if self.feedback:
             return lnp
         return lnp - self.ln_response(background, linear) + self.ln_correction
@@ -371,7 +411,7 @@ class TracedNonLinearPerturbations:
         self._emulator = _emulator(background, self.z, self.log_t)
         linear = None if table.feedback else _linear(background)
         self.lnp = table.lnp_table(background, self._emulator, linear)
-        self._sigma8 = (linear or self._emulator).sigma8_0()
+        self.nonlinear_model = nonlinear_model
 
     def _on_table(self, zs, ks):
         if np.shape(zs) != np.shape(self.z) or np.shape(ks) != np.shape(self.k):
@@ -409,8 +449,8 @@ class TracedNonLinearPerturbations:
         return d.reshape(jnp.shape(zs))
 
     def sigma8_0(self):
-        """sigma8 at z = 0 from the emulator class's sigma8/fsigma8 network."""
-        return self._sigma8
+        """sigma8 at z = 0 from the emulator class's sigma8/fsigma8 network (:func:`sigma8`)."""
+        return sigma8(self.background, self.log_t, self.nonlinear_model)
 
     def in_box(self):
         """True when the cosmology lies inside the emulator's training box."""
