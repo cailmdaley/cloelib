@@ -24,7 +24,6 @@ from cloelib.cosmology.cosmology import (
 from cloelib.utils.extrapolator import extend_logk2_power_law
 from cloelib.utils.redshift import ensure_z_zero_included
 
-import interpax
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -176,6 +175,22 @@ def check_emulator_bounds(params: dict) -> None:
             raise ValueError(f"Parameter {key} out of emulator range.")
 
 
+@jax.jit
+def _bilinear_eval(z_grid, k_grid, values, zs, ks):
+    """Evaluate bilinear interpolation on the Cartesian product ``(zs, ks)``."""
+    z = jnp.clip(jnp.atleast_1d(zs), z_grid[0], z_grid[-1])
+    k = jnp.clip(jnp.atleast_1d(ks), k_grid[0], k_grid[-1])
+    iz = jnp.clip(jnp.searchsorted(z_grid, z, side="right") - 1, 0, z_grid.size - 2)
+    ik = jnp.clip(jnp.searchsorted(k_grid, k, side="right") - 1, 0, k_grid.size - 2)
+    tz = ((z - z_grid[iz]) / (z_grid[iz + 1] - z_grid[iz]))[:, None]
+    tk = ((k - k_grid[ik]) / (k_grid[ik + 1] - k_grid[ik]))[None, :]
+    v00 = values[iz[:, None], ik[None, :]]
+    v01 = values[iz[:, None], (ik + 1)[None, :]]
+    v10 = values[(iz + 1)[:, None], ik[None, :]]
+    v11 = values[(iz + 1)[:, None], (ik + 1)[None, :]]
+    return (1.0 - tz) * (v00 + tk * (v01 - v00)) + tz * (v10 + tk * (v11 - v10))
+
+
 class _BilinearInterpolator:
     """Linear interpolation on a Cartesian (z, k) grid, clamped at its edges.
 
@@ -191,13 +206,9 @@ class _BilinearInterpolator:
 
     def __call__(self, zs, ks):
         """Evaluate the Cartesian product of the requested redshifts and modes."""
-        z = jnp.clip(jnp.atleast_1d(zs), self.zs[0], self.zs[-1])
-        k = jnp.clip(jnp.atleast_1d(ks), self.ks[0], self.ks[-1])
-        return jax.vmap(
-            lambda zz: interpax.interp2d(
-                zz, k, self.zs, self.ks, self.values, method="linear"
-            )
-        )(z)
+        return _bilinear_eval(
+            self.zs, self.ks, self.values, jnp.asarray(zs), jnp.asarray(ks)
+        )
 
 
 def _extended_pk_cb(cb_file, params, z_emu, extrap_z, ns):

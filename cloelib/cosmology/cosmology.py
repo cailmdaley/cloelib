@@ -528,12 +528,14 @@ def growth_rate_on_redshifts(
         or `zs` is one, with shape (nz,) if `ks` is None and (nz, nk) otherwise.
     """
     # JAX inputs, traced or not, stay in JAX; NumPy inputs stay in NumPy.
-    xp = jnp if any(isinstance(a, jnp.ndarray) for a in (f_grid, zs)) else np
-    f = xp.asarray(f_grid)
+    backend = jnp if any(isinstance(a, jnp.ndarray) for a in (f_grid, zs)) else np
+    f = backend.asarray(f_grid)
     if zs is not None:
-        z = xp.asarray(z_grid)
-        order = xp.argsort(z)
-        f = xp.interp(xp.atleast_1d(xp.asarray(zs, dtype=float)), z[order], f[order])
+        z = backend.asarray(z_grid)
+        order = backend.argsort(z)
+        f = backend.interp(
+            backend.atleast_1d(backend.asarray(zs, dtype=float)), z[order], f[order]
+        )
     if ks is None:
         return f
-    return xp.tile(f[:, None], (1, xp.size(ks)))
+    return backend.tile(f[:, None], (1, backend.size(ks)))
