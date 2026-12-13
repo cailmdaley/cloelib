@@ -594,11 +594,11 @@ def summary(ombh2):
 value, derivative = jax.jit(jax.value_and_grad(summary))(0.0224)
 ```
 
-`Pk`, `Pk_cb`, `sigma8`, `fsigma8` and the evaluation methods return JAX arrays; `Pk_interp` and `Pk_cb_interp` are interpax-based callables taking `(zs, ks)`.
+`Pk`, `Pk_cb`, `sigma8`, `fsigma8` and the evaluation methods return JAX arrays; `Pk_interp` and `Pk_cb_interp` are JAX bilinear interpolator callables taking `(zs, ks)`.
 
 #### Parameter ranges
 
-Concrete inputs are validated against a single global guardrail (`CP_EMULATOR_BOUNDS`); a concrete parameter outside its range raises `ValueError`. Traced values are not bounds-checked, following `JAXBackground`'s convention; enforce training-box priors before calling a compiled function. The redshift `z` is not bounds-checked (it is clipped to the training range and extrapolated; z=0 is always added to the emulator grid, so σ₈(z=0) and the D(z=0)=1 normalisation are exact even when the requested redshifts start above zero). These global bounds are deliberately loose — each emulator's actual training box is tighter and varies by family.
+Inputs are validated against a single global guardrail (`CP_EMULATOR_BOUNDS`): a concrete parameter outside its range raises `ValueError`, while a traced parameter (inside `jax.jit` or `jax.grad`) outside its range masks `Pk`, `Pk_cb`, `sigma8` and `fsigma8` (and derived outputs) with `NaN`. The redshift `z` is not bounds-checked (it is clipped to the training range and extrapolated; z=0 is always added to the emulator grid, so σ₈(z=0) and the D(z=0)=1 normalisation are exact even when the requested redshifts start above zero). These global bounds are deliberately loose — each emulator's actual training box is tighter and varies by family.
 
 | Parameter | Enforced range | Applies to            |
 | --------- | -------------- | --------------------- |

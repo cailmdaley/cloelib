@@ -151,11 +151,13 @@ CP_EMULATOR_BOUNDS = {
 }
 
 
-def check_emulator_bounds(params: dict) -> None:
+def check_emulator_bounds(params: dict):
     """Validate emulator input parameters against their training-box bounds.
 
-    Traced values, inside ``jax.jit`` or ``jax.grad``, are not checked, as in
-    ``JAXBackground``; callers then enforce training-box priors themselves.
+    Concrete parameters outside ``CP_EMULATOR_BOUNDS`` raise ``ValueError``.
+    Traced parameters (inside ``jax.jit`` or ``jax.grad``) cannot raise, so a
+    boolean scalar is returned (``True`` when every traced parameter lies inside
+    its bounds) for the caller to mask outputs with ``NaN``.
 
     Parameters
     ----------
@@ -163,16 +165,28 @@ def check_emulator_bounds(params: dict) -> None:
         Mapping of parameter name to its scalar value. Keys not present in
         ``CP_EMULATOR_BOUNDS`` (e.g. ``z``) are skipped.
 
+    Returns
+    -------
+    bool or jax.Array
+        ``True`` if no parameter is traced (and all concrete parameters are in
+        bounds), or a boolean JAX scalar indicating whether all traced
+        parameters lie inside ``CP_EMULATOR_BOUNDS``.
+
     Raises
     ------
     ValueError
         If any concrete parameter lies outside its emulator training range.
     """
+    in_box = True
     for key, value in params.items():
-        if key not in CP_EMULATOR_BOUNDS or isinstance(value, jax.core.Tracer):
+        if key not in CP_EMULATOR_BOUNDS:
             continue
-        if np.prod(np.asarray(value) - CP_EMULATOR_BOUNDS[key]) > 0:
+        lo, hi = CP_EMULATOR_BOUNDS[key]
+        if isinstance(value, jax.core.Tracer):
+            in_box = in_box & jnp.all((value >= lo) & (value <= hi))
+        elif np.prod(np.asarray(value) - CP_EMULATOR_BOUNDS[key]) > 0:
             raise ValueError(f"Parameter {key} out of emulator range.")
+    return in_box
 
 
 @jax.jit
@@ -355,7 +369,7 @@ class _CosmoPowerPerturbations:
         if self.has_neutrinos:
             self.params["mnu"] = self.background.mnu
 
-        check_emulator_bounds(self.params)
+        in_box = check_emulator_bounds(self.params)
 
         for key in self.params.keys():
             self.params[key] = jnp.tile(self.params[key], len(self.z))
@@ -376,15 +390,21 @@ class _CosmoPowerPerturbations:
         self.k, self.z, self.Pk = extend_logk2_power_law(
             self.k_emu, self.z, Pk, redshifts, self.background.ns
         )
-        self.Pk_interp = _BilinearInterpolator(self.z, self.k, self.Pk)
         self.Pk_cb = _extended_pk_cb(
             cb_name, self.params, self.params["z"], redshifts, self.background.ns
         )
-        self.Pk_cb_interp = _BilinearInterpolator(self.z, self.k, self.Pk_cb)
-
         sigma_predictions = jnp.asarray(self.cp_SIGMA.predict(sigma_params))
         self.sigma8 = sigma_predictions[:, 0]
         self.fsigma8 = sigma_predictions[:, 1]
+
+        if in_box is not True:
+            self.Pk = jnp.where(in_box, self.Pk, jnp.nan)
+            self.Pk_cb = jnp.where(in_box, self.Pk_cb, jnp.nan)
+            self.sigma8 = jnp.where(in_box, self.sigma8, jnp.nan)
+            self.fsigma8 = jnp.where(in_box, self.fsigma8, jnp.nan)
+
+        self.Pk_interp = _BilinearInterpolator(self.z, self.k, self.Pk)
+        self.Pk_cb_interp = _BilinearInterpolator(self.z, self.k, self.Pk_cb)
 
     def __str__(self) -> str:
         """Return emulator description."""

@@ -2222,12 +2222,40 @@ def test_rejects_nonincreasing_construction_redshifts():
         )
 
 
-def test_bounds_check_skips_traced_values():
+def test_traced_out_of_bounds_returns_nan():
     with pytest.raises(ValueError, match="H0 out of emulator range"):
         check_emulator_bounds({"H0": 150.0})
 
-    def checked(h0):
-        check_emulator_bounds({"H0": h0})
-        return h0
+    @jax.jit
+    def in_box(h0):
+        return check_emulator_bounds({"H0": h0})
 
-    assert jax.jit(checked)(150.0) == 150.0
+    assert bool(in_box(67.4)) is True
+    assert bool(in_box(20.0)) is True
+    assert bool(in_box(100.0)) is True
+    assert bool(in_box(150.0)) is False
+
+    @jax.jit
+    def outputs(theta):
+        p = _diff_build(theta, LCDM.NonLinear)
+        return (
+            p.Pk,
+            p.Pk_cb,
+            p.sigma8,
+            p.fsigma8,
+            p.matter_power_spectrum(_DIFF_Z_QUERY, _DIFF_K_QUERY),
+            p.matter_power_spectrum_cb(_DIFF_Z_QUERY, _DIFF_K_QUERY),
+            p.growth_factor(_DIFF_Z_QUERY, _DIFF_K_QUERY),
+            p.growth_factor_cb(_DIFF_Z_QUERY, _DIFF_K_QUERY),
+            p.growth_rate(_DIFF_Z_QUERY),
+            p.sigma8_0(),
+        )
+
+    theta_ok = _diff_theta(LCDM.NonLinear)
+    for arr in outputs(theta_ok):
+        assert np.all(np.isfinite(arr))
+
+    theta_oob = theta_ok.copy()
+    theta_oob[2] = 150.0  # H0 outside [20, 100]
+    for arr in outputs(theta_oob):
+        assert np.all(np.isnan(arr))
