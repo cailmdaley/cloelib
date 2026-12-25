@@ -172,7 +172,8 @@ def check_emulator_bounds(params: dict) -> None:
     for key, value in params.items():
         if key not in CP_EMULATOR_BOUNDS or isinstance(value, jax.core.Tracer):
             continue
-        if np.prod(np.asarray(value) - CP_EMULATOR_BOUNDS[key]) > 0:
+        arr = np.asarray(value)
+        if not np.all(np.isfinite(arr)) or np.prod(arr - CP_EMULATOR_BOUNDS[key]) > 0:
             raise ValueError(f"Parameter {key} out of emulator range.")
 
 

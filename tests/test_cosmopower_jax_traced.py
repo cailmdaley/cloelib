@@ -250,3 +250,56 @@ def test_limber_cl_jit_vmap_grad():
     grad_as, grad_aia = jax.grad(lambda a, b: jnp.sum(cl_ll(a, b)), argnums=(0, 1))(2.1e-9, 0.5)
     assert np.isfinite(float(grad_as)) and float(grad_as) > 0
     assert np.isfinite(float(grad_aia))
+
+
+def test_out_of_box_all_faces_flagged_and_concrete_nonfinite_rejected():
+    """Every face of CP_EMULATOR_BOUNDS sets in_box() == False under jit, and NaN/Inf fails
+    concrete check_emulator_bounds."""
+    from cloelib.cosmology.cosmopower_jax_cosmology import (
+        CP_EMULATOR_BOUNDS,
+        check_emulator_bounds,
+    )
+
+    with pytest.raises(ValueError):
+        check_emulator_bounds({"H0": np.nan})
+    with pytest.raises(ValueError):
+        check_emulator_bounds({"H0": np.inf})
+
+    def eval_in_box(ombh2, omch2, h0, ns, ln_as, mnu, log_t):
+        h = h0 / 100.0
+        bg = TracedBackground(
+            H0=h0,
+            Omega_b0=ombh2 / h**2,
+            Omega_cdm0=omch2 / h**2,
+            Omega_k0=0.0,
+            As=1e-10 * jnp.exp(ln_as),
+            ns=ns,
+            mnu=mnu,
+            w0=-1.0,
+            wa=0.0,
+            gamma_MG=0.545,
+            N_mnu=1,
+        )
+        return TracedNonLinearPerturbations(
+            bg, None, Z_PK, log10TAGN=log_t, nonlinear_model="mead2020_feedback"
+        ).in_box()
+
+    jit_in_box = jax.jit(eval_in_box, static_argnums=(5,))
+    base = [0.0224, 0.12, 67.66, 0.9665, 3.047, 0.06, 7.8]
+    assert bool(jit_in_box(*base))
+    keys = ["ombh2", "omch2", "H0", "ns", "lnAs", "mnu", "logT_AGN"]
+    for idx, key in enumerate(keys):
+        lo, hi = CP_EMULATOR_BOUNDS[key]
+        span = hi - lo
+        for val in (lo - 1e-3 * span, hi + 1e-3 * span):
+            args = list(base)
+            args[idx] = float(val)
+            if key == "mnu":
+                if val <= 0.0:
+                    continue
+                try:
+                    assert not bool(jit_in_box(*args)), f"in_box() missed {key}={val}"
+                except ValueError:
+                    pass
+            else:
+                assert not bool(jit_in_box(*args)), f"in_box() missed {key}={val} (bounds {lo}..{hi})"
