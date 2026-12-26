@@ -2222,6 +2222,7 @@ def test_rejects_nonincreasing_construction_redshifts():
         )
 
 
+@pytest.mark.skipif(not HAS_COSMOPOWER_JAX, reason="cosmopower_jax not installed")
 def test_traced_out_of_bounds_returns_nan():
     with pytest.raises(ValueError, match="H0 out of emulator range"):
         check_emulator_bounds({"H0": 150.0})
