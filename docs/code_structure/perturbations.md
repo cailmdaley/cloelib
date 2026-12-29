@@ -598,7 +598,7 @@ value, derivative = jax.jit(jax.value_and_grad(summary))(0.0224)
 
 #### Parameter ranges
 
-Inputs are validated against a single global guardrail (`CP_EMULATOR_BOUNDS`): a concrete parameter outside its range raises `ValueError`, while a traced parameter (inside `jax.jit` or `jax.grad`) outside its range masks `Pk`, `Pk_cb`, `sigma8` and `fsigma8` (and derived outputs) with `NaN`. The value is then `NaN` but its reverse-mode gradient is zero, so reject on the value, not on the gradient. The redshift `z` is not bounds-checked (it is clipped to the training range and extrapolated; z=0 is always added to the emulator grid, so σ₈(z=0) and the D(z=0)=1 normalisation are exact even when the requested redshifts start above zero). These global bounds are deliberately loose — each emulator's actual training box is tighter and varies by family.
+Inputs are validated against a single global guardrail (`CP_EMULATOR_BOUNDS`): a concrete parameter outside its range raises `ValueError`, while a traced parameter (inside `jax.jit` or `jax.grad`) outside its range masks `Pk`, `Pk_cb`, `sigma8` and `fsigma8` (and derived outputs) with `NaN`. Their gradients are `NaN` there too. The redshift `z` is not bounds-checked (it is clipped to the training range and extrapolated; z=0 is always added to the emulator grid, so σ₈(z=0) and the D(z=0)=1 normalisation are exact even when the requested redshifts start above zero). These global bounds are deliberately loose — each emulator's actual training box is tighter and varies by family.
 
 | Parameter | Enforced range | Applies to            |
 | --------- | -------------- | --------------------- |

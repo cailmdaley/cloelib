@@ -398,10 +398,12 @@ class _CosmoPowerPerturbations:
         self.fsigma8 = sigma_predictions[:, 1]
 
         if in_box is not True:
-            self.Pk = jnp.where(in_box, self.Pk, jnp.nan)
-            self.Pk_cb = jnp.where(in_box, self.Pk_cb, jnp.nan)
-            self.sigma8 = jnp.where(in_box, self.sigma8, jnp.nan)
-            self.fsigma8 = jnp.where(in_box, self.fsigma8, jnp.nan)
+            # A NaN factor, unlike a NaN constant, makes the gradient NaN as well.
+            mask = jnp.where(in_box, 1.0, jnp.nan)
+            self.Pk = self.Pk * mask
+            self.Pk_cb = self.Pk_cb * mask
+            self.sigma8 = self.sigma8 * mask
+            self.fsigma8 = self.fsigma8 * mask
 
         self.Pk_interp = _BilinearInterpolator(self.z, self.k, self.Pk)
         self.Pk_cb_interp = _BilinearInterpolator(self.z, self.k, self.Pk_cb)

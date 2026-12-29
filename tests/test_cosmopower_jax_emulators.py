@@ -2260,3 +2260,7 @@ def test_traced_out_of_bounds_returns_nan():
     theta_oob[2] = 150.0  # H0 outside [20, 100]
     for arr in outputs(theta_oob):
         assert np.all(np.isnan(arr))
+    for gradient in jax.jit(jax.jacrev(lambda t: [a.sum() for a in outputs(t)[:4]]))(
+        theta_oob
+    ):
+        assert np.all(np.isnan(gradient))
